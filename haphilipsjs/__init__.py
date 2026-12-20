@@ -354,8 +354,6 @@ class PhilipsTV(object):
         self.recordings_list: Optional[RecordingsListed] = None
         self.huelamp_power: Optional[str] = None
         self.powerstate = None
-        # Keyed by (protocol, path): a 403/404 on one protocol says nothing
-        # about the other, and getSystem() relies on falling back between them.
         self._dead_endpoints: Set[Tuple[str, str]] = set()
         if auth_shared_key:
             self.auth_shared_key = auth_shared_key
