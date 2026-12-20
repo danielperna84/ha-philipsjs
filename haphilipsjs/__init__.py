@@ -354,7 +354,9 @@ class PhilipsTV(object):
         self.recordings_list: Optional[RecordingsListed] = None
         self.huelamp_power: Optional[str] = None
         self.powerstate = None
-        self._dead_endpoints: Set[str] = set()
+        # Keyed by (protocol, path): a 403/404 on one protocol says nothing
+        # about the other, and getSystem() relies on falling back between them.
+        self._dead_endpoints: Set[Tuple[str, str]] = set()
         if auth_shared_key:
             self.auth_shared_key = auth_shared_key
         else:
@@ -679,7 +681,8 @@ class PhilipsTV(object):
 
     @handle_httpx_exceptions
     async def getReq(self, path, protocol = None) -> Optional[Dict]:
-        if path in self._dead_endpoints:
+        dead_key = (protocol or self.protocol, path)
+        if dead_key in self._dead_endpoints:
             return None
 
         resp = await self.session.get(self._url(path, protocol = protocol))
@@ -688,8 +691,13 @@ class PhilipsTV(object):
             raise AutenticationFailure("Authenticaion failed to device")
 
         if resp.status_code in (403, 404):
-            LOG.info("Marking endpoint %s as dead after %d response", path, resp.status_code)
-            self._dead_endpoints.add(path)
+            LOG.info(
+                "Marking endpoint %s as dead over %s after %d response",
+                path,
+                dead_key[0],
+                resp.status_code,
+            )
+            self._dead_endpoints.add(dead_key)
             return None
 
         if resp.status_code != 200:
