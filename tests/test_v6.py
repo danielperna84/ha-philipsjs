@@ -374,9 +374,10 @@ async def test_dead_endpoint_skip(client_mock, param: Param, status_code):
     path = "recordings/list"
     route = respx.get(f"{param.base}/{path}").respond(status_code=status_code)
 
-    assert path not in client_mock._dead_endpoints
+    key = (client_mock.protocol, path)
+    assert key not in client_mock._dead_endpoints
     assert await client_mock.getReq(path) is None
-    assert path in client_mock._dead_endpoints
+    assert key in client_mock._dead_endpoints
     assert route.call_count == 1
 
     # Second call should short-circuit without hitting the network.
@@ -391,14 +392,43 @@ async def test_dead_endpoints_reset_on_off_to_on(client_mock, param: Param):
 
     respx.get(f"{param.base}/some/dead").respond(status_code=404)
     assert await client_mock.getReq("some/dead") is None
-    assert "some/dead" in client_mock._dead_endpoints
+    assert (client_mock.protocol, "some/dead") in client_mock._dead_endpoints
 
     # Simulate the TV becoming unreachable (a ConnectionFailure would normally
     # cause this transition; we set it directly to keep the test focused).
     client_mock.on = False
 
     assert await client_mock.update() is True
-    assert "some/dead" not in client_mock._dead_endpoints
+    assert (client_mock.protocol, "some/dead") not in client_mock._dead_endpoints
+
+
+@pytest.mark.parametrize("status_code", [403, 404])
+async def test_dead_endpoint_is_per_protocol(status_code):
+    """A 403/404 over http must not stop getSystem() from trying https."""
+    with respx.mock:
+        http_route = respx.get("http://127.0.0.1:1925/6/system").respond(
+            status_code=status_code
+        )
+        https_route = respx.get("https://127.0.0.1:1926/6/system").respond(
+            json=cast(Dict, SYSTEM_ANDROID_ENCRYPTED)
+        )
+        client = haphilipsjs.PhilipsTV(
+            "127.0.0.1", api_version=6, secured_transport=False
+        )
+
+        await client.getSystem()
+
+        assert http_route.call_count == 1
+        assert https_route.call_count == 1
+        assert client.system == SYSTEM_ANDROID_DECRYPTED
+        assert ("http", "system") in client._dead_endpoints
+        assert ("https", "system") not in client._dead_endpoints
+
+        # The http endpoint stays cached as dead; https is still served.
+        await client.getSystem()
+        assert http_route.call_count == 1
+        assert https_route.call_count == 2
+        assert client.system == SYSTEM_ANDROID_DECRYPTED
 
 
 async def test_ambilight_mode(client_mock, param):
